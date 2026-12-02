@@ -38,12 +38,15 @@ func runUsage(cfg *config.SubscriptionUsage, out io.Writer) error {
 		return err
 	}
 
+	// A past month reads the closed-month history endpoint (/usage/history);
+	// with no --month we report the live current-month usage (/usage).
+	if cfg.Month != "" {
+		return runUsageHistory(cfg, out)
+	}
+
 	params := usageclient.NewGetUsageParams().WithOrgName(cfg.Org)
 	if len(cfg.IDs) > 0 {
 		params = params.WithID(cfg.IDs)
-	}
-	if cfg.Month != "" {
-		params = params.WithMonth(&cfg.Month)
 	}
 
 	resp, err := cfg.Client.Usage.GetUsage(params, nil)
@@ -54,6 +57,31 @@ func runUsage(cfg *config.SubscriptionUsage, out io.Writer) error {
 	switch cfg.OutputFormat {
 	case config.OutputFormatDefault:
 		return printUsageTable(out, resp.Payload)
+	case config.OutputFormatJSON:
+		return print.RawJSON(out, resp.Payload)
+	case config.OutputFormatYAML:
+		return print.RawYAML(out, resp.Payload)
+	default:
+		return fmt.Errorf("unsupported output format: %q", cfg.OutputFormat)
+	}
+}
+
+func runUsageHistory(cfg *config.SubscriptionUsage, out io.Writer) error {
+	params := usageclient.NewGetUsageHistoryParams().
+		WithOrgName(cfg.Org).
+		WithMonth(cfg.Month)
+	if len(cfg.IDs) > 0 {
+		params = params.WithID(cfg.IDs)
+	}
+
+	resp, err := cfg.Client.Usage.GetUsageHistory(params, nil)
+	if err != nil {
+		return err
+	}
+
+	switch cfg.OutputFormat {
+	case config.OutputFormatDefault:
+		return printUsageHistoryTable(out, resp.Payload)
 	case config.OutputFormatJSON:
 		return print.RawJSON(out, resp.Payload)
 	case config.OutputFormatYAML:

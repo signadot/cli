@@ -24,5 +24,5 @@ func (c *SubscriptionUsage) AddFlags(cmd *cobra.Command) {
 	cmd.Flags().StringArrayVar(&c.IDs, "id", nil,
 		"only return these quota or limit ids, e.g. --id monthlySandboxes --id numClusters (repeatable)")
 	cmd.Flags().StringVar(&c.Month, "month", "",
-		"usage for a past UTC calendar month, as YYYY-MM (default: the current month)")
+		"read a closed past UTC month as YYYY-MM from usage history; default is the live current month")
 }

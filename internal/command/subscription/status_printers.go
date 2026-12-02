@@ -3,30 +3,22 @@ package subscription
 import (
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/signadot/cli/internal/utils"
 	"github.com/signadot/go-sdk/models"
 )
 
-func printSubscriptionDetails(out io.Writer, sub *models.BillingSubscription) error {
+func printSubscriptionDetails(out io.Writer, sub *models.BillingSubscriptionInfo) error {
 	tw := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
 
 	fmt.Fprintf(tw, "Plan:\t%s\n", planName(sub.Plan))
-	if sub.ManagedBy != "" {
-		fmt.Fprintf(tw, "Managed by:\t%s\n", string(sub.ManagedBy))
-	}
 	if sub.Trial != nil && sub.Trial.EndsAt != "" {
 		fmt.Fprintf(tw, "Trial ends:\t%s\n", utils.FormatTimestamp(sub.Trial.EndsAt))
 	}
-	if sub.CanceledAt != "" {
-		fmt.Fprintf(tw, "Canceled:\t%s\n", utils.FormatTimestamp(sub.CanceledAt))
-	}
-	if sub.CreatedAt != "" {
-		fmt.Fprintf(tw, "Created:\t%s\n", utils.FormatTimestamp(sub.CreatedAt))
-	}
-	if sub.UpdatedAt != "" {
-		fmt.Fprintf(tw, "Updated:\t%s\n", utils.FormatTimestamp(sub.UpdatedAt))
+	if feats := enabledFeatures(sub.Features); feats != "" {
+		fmt.Fprintf(tw, "Features:\t%s\n", feats)
 	}
 
 	return tw.Flush()
@@ -34,7 +26,7 @@ func printSubscriptionDetails(out io.Writer, sub *models.BillingSubscription) er
 
 // planName renders the plan as "name (vN)", falling back cleanly when the plan
 // or its version is absent.
-func planName(plan *models.BillingPlan) string {
+func planName(plan *models.BillingSubscriptionInfoPlan) string {
 	if plan == nil || plan.Name == "" {
 		return "-"
 	}
@@ -42,4 +34,20 @@ func planName(plan *models.BillingPlan) string {
 		return fmt.Sprintf("%s (v%d)", plan.Name, plan.Version)
 	}
 	return plan.Name
+}
+
+// enabledFeatures lists the display names of the features that are turned on.
+func enabledFeatures(features []*models.BillingSubscriptionFeature) string {
+	names := make([]string, 0, len(features))
+	for _, f := range features {
+		if f == nil || !f.Enabled {
+			continue
+		}
+		name := f.DisplayName
+		if name == "" {
+			name = f.ID
+		}
+		names = append(names, name)
+	}
+	return strings.Join(names, ", ")
 }
