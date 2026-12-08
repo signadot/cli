@@ -75,7 +75,7 @@ cat > "$OUTPUT" <<EOF
 {
   "\$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.signadot/cli",
-  "description": "Connect to Signadot to manage ephemeral environments and route traffic to local services.",
+  "description": "Give coding agents ephemeral environments to verify code changes before merge.",
   "title": "Signadot MCP Server",
   "repository": {
     "url": "https://github.com/signadot/cli",
