@@ -108,6 +108,7 @@ func apply(cfg *config.SandboxApply, out, log io.Writer, args []string) error {
 
 	fmt.Fprintf(log, "Created sandbox %q (routing key: %s) in cluster %q.\n\n",
 		req.Name, resp.RoutingKey, *req.Spec.Cluster)
+	warnBaselineSyncNotEnforced(log, resp)
 
 	if len(req.Spec.Local) > 0 && status.OperatorInfo == nil {
 		id, err := devbox.GetID(ctx, cfg.API, false, "" /* name set on connect */)
@@ -137,6 +138,17 @@ func apply(cfg *config.SandboxApply, out, log io.Writer, args []string) error {
 		return nil
 	}
 	return writeOutput(cfg, out, resp)
+}
+
+// warnBaselineSyncNotEnforced says so when the applied sandbox asks for
+// baselineSync.mode manual and its cluster can't hold it: the apply is
+// accepted, but the sandbox follows its baselines.
+func warnBaselineSyncNotEnforced(log io.Writer, sb *models.Sandbox) {
+	st := baselineSyncStatus(sb)
+	if st == nil || st.NotEnforced == nil {
+		return
+	}
+	fmt.Fprintf(log, "Warning: baseline sync %s\n\n", st.NotEnforced.Message)
 }
 
 // loadRequest reads the sandbox to apply. Without --no-template the file is a

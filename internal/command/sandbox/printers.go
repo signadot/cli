@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -22,6 +23,7 @@ type sandboxRow struct {
 	Description string `sdtab:"DESCRIPTION,trunc"`
 	Cluster     string `sdtab:"CLUSTER"`
 	Created     string `sdtab:"CREATED"`
+	Sync        string `sdtab:"BASELINE SYNC"`
 	Status      string `sdtab:"STATUS"`
 }
 
@@ -40,6 +42,7 @@ func printSandboxTable(out io.Writer, sbs []*models.Sandbox) error {
 			Description: sb.Spec.Description,
 			Cluster:     *sb.Spec.Cluster,
 			Created:     timeago.NoMax(timeago.English).Format(createdAt),
+			Sync:        baselineSyncSummary(sb),
 			Status:      readiness(sb.Status),
 		})
 	}
@@ -58,6 +61,7 @@ func printSandboxDetails(cfg *config.Sandbox, out io.Writer, sb *models.Sandbox)
 	fmt.Fprintf(tw, "TTL:\t%s\n", formatTTL(sb))
 	fmt.Fprintf(tw, "Dashboard page:\t%s\n", cfg.SandboxDashboardURL(sb.Name))
 	fmt.Fprintf(tw, "Status:\t%s (%s: %s)\n", readiness(sb.Status), sb.Status.Reason, sb.Status.Message)
+	printBaselineSync(tw, sb)
 
 	if err := tw.Flush(); err != nil {
 		return err
@@ -71,6 +75,64 @@ func printSandboxDetails(cfg *config.Sandbox, out io.Writer, sb *models.Sandbox)
 	}
 
 	return nil
+}
+
+// baselineSyncSummary is the baseline sync mode of a sandbox and, for a manual
+// one, its hold state and sync state: "auto", "manual (held, outOfSync)",
+// "manual (not enforced)".
+func baselineSyncSummary(sb *models.Sandbox) string {
+	mode := models.SandboxesBaselineSyncModeAuto
+	if sb.Spec != nil && sb.Spec.BaselineSync != nil && sb.Spec.BaselineSync.Mode != "" {
+		mode = sb.Spec.BaselineSync.Mode
+	}
+	st := baselineSyncStatus(sb)
+	if st == nil {
+		return string(mode)
+	}
+	if st.NotEnforced != nil {
+		return fmt.Sprintf("%s (not enforced)", mode)
+	}
+	var states []string
+	if st.Hold != "" {
+		states = append(states, string(st.Hold))
+	}
+	if st.State != "" {
+		states = append(states, string(st.State))
+	}
+	if len(states) == 0 {
+		return string(mode)
+	}
+	return fmt.Sprintf("%s (%s)", mode, strings.Join(states, ", "))
+}
+
+func baselineSyncStatus(sb *models.Sandbox) *models.SandboxBaselineSyncStatus {
+	if sb.Status == nil {
+		return nil
+	}
+	return sb.Status.BaselineSync
+}
+
+// printBaselineSync prints the baseline sync mode of a sandbox and, for a
+// manual one, what its status says about it.
+func printBaselineSync(tw io.Writer, sb *models.Sandbox) {
+	fmt.Fprintf(tw, "Baseline Sync:\t%s\n", baselineSyncSummary(sb))
+	st := baselineSyncStatus(sb)
+	if st == nil {
+		return
+	}
+	if st.NotEnforced != nil {
+		fmt.Fprintf(tw, "Sync Message:\t%s\n", st.NotEnforced.Message)
+		return
+	}
+	if st.Message != "" {
+		fmt.Fprintf(tw, "Sync Message:\t%s\n", st.Message)
+	}
+	if st.SyncedAt != "" {
+		fmt.Fprintf(tw, "Synced At:\t%s\n", utils.FormatTimestamp(st.SyncedAt))
+	}
+	if st.Notice != "" {
+		fmt.Fprintf(tw, "Sync Notice:\t%s\n", st.Notice)
+	}
 }
 
 func readiness(status *models.SandboxReadiness) string {

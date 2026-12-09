@@ -136,6 +136,49 @@ signadot sandbox delete my-sandbox
 signadot sandbox delete -f my-sandbox.yaml
 ```
 
+### Baseline Sync (manual sandboxes)
+
+Requires CLI v1.10.0+ and Operator v1.5.0+.
+
+By default a sandbox follows its baselines: when a baseline Deployment changes,
+the sandbox's forks are rebuilt from it. With `baselineSync.mode: manual` the
+sandbox keeps what it was built from until it is synced, or until an apply
+changes what it runs.
+
+```yaml
+spec:
+  baselineSync:
+    mode: manual   # default: auto
+```
+
+```bash
+# Rebuild from the current baselines and wait until the sandbox is Ready
+signadot sandbox sync my-sandbox
+
+# Don't wait
+signadot sandbox sync my-sandbox --wait=false
+
+# Sync even when the sandbox reports that a sync would fail
+signadot sandbox sync my-sandbox --force
+```
+
+`signadot sandbox get` shows the mode and, for a manual sandbox, two states:
+
+- hold: `held` (running what it was built from), `pending` (rebuilding),
+  `failed` (the rebuild failed; the message says why)
+- state: `synced`, `outOfSync` (a sync would change what it runs),
+  `syncWouldFail` (fix the spec and apply it instead), `unknown`
+
+In `-o json` these are `status.baselineSync.hold` and `.state`.
+
+- A sync on a sandbox in mode `auto` does nothing and succeeds.
+- A sync is refused when the state is `syncWouldFail`; read the message from
+  `sandbox get` before using `--force`.
+- "not enforced" means the cluster's operator is older than v1.5.0: the sandbox
+  follows its baselines despite the mode.
+- To leave manual mode, apply the spec with `mode: auto`. Removing the block
+  keeps the current mode.
+
 ### Sandbox with Local Mappings
 
 Requires `signadot local connect` first (see the signadot-local skill).
