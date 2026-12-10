@@ -136,23 +136,25 @@ signadot sandbox delete my-sandbox
 signadot sandbox delete -f my-sandbox.yaml
 ```
 
-### Baseline Sync (manual sandboxes)
+### Sync (manual sandboxes)
 
-Requires CLI v1.10.0+ and Operator v1.5.0+.
+Requires a CLI newer than v1.9.1 and Operator v1.5.0+.
 
 By default a sandbox follows its baselines: when a baseline Deployment changes,
-the sandbox's forks are rebuilt from it. With `baselineSync.mode: manual` the
-sandbox keeps what it was built from until it is synced, or until an apply
-changes what it runs.
+the sandbox's forks are rebuilt from it. With `sync.mode: manual` the sandbox
+keeps what it was built from until it is synced, or until an apply changes
+what it runs. Changes the control plane makes on its own (a preserved label
+added to the org, for example) are held back until then too.
 
 ```yaml
 spec:
-  baselineSync:
+  sync:
     mode: manual   # default: auto
 ```
 
 ```bash
-# Rebuild from the current baselines and wait until the sandbox is Ready
+# Rebuild from the current baselines, apply held-back changes, and wait until
+# the sandbox is Ready
 signadot sandbox sync my-sandbox
 
 # Don't wait
@@ -162,20 +164,25 @@ signadot sandbox sync my-sandbox --wait=false
 signadot sandbox sync my-sandbox --force
 ```
 
-`signadot sandbox get` shows the mode and, for a manual sandbox, two states:
+`signadot sandbox get` shows the mode and, for a manual sandbox, its state and
+the reason for it, for example `manual (outOfSync: BaselineChanged)`:
 
-- hold: `held` (running what it was built from), `pending` (rebuilding),
-  `failed` (the rebuild failed; the message says why)
-- state: `synced`, `outOfSync` (a sync would change what it runs),
-  `syncWouldFail` (fix the spec and apply it instead), `unknown`
+- `synced`: running what it was built from, and a sync would change nothing
+- `outOfSync`: a sync would change what it runs. The reason says what changed:
+  `BaselineChanged`, `RoutingChanged`, `BuildChanged`, `BaselineReplaced`,
+  `ChangesHeldBack` (the control plane holds a change back), or
+  `SyncWouldFail` (fix the spec and apply it instead)
+- `syncing`: rebuilding after a sync, an apply or a switch to manual
+- `failed`: the rebuild failed; the message says why
+- `unknown`: can't tell (for example `ClusterDisconnected`)
+- `notEnforced`: the cluster's operator is older than v1.5.0, so the sandbox
+  follows its baselines despite the mode
 
-In `-o json` these are `status.baselineSync.hold` and `.state`.
+In `-o json` these are `status.sync.state`, `.reason` and `.message`.
 
 - A sync on a sandbox in mode `auto` does nothing and succeeds.
-- A sync is refused when the state is `syncWouldFail`; read the message from
-  `sandbox get` before using `--force`.
-- "not enforced" means the cluster's operator is older than v1.5.0: the sandbox
-  follows its baselines despite the mode.
+- A sync is refused when it would fail (reason `SyncWouldFail`); read the
+  message from `sandbox get` before using `--force`.
 - To leave manual mode, apply the spec with `mode: auto`. Removing the block
   keeps the current mode.
 

@@ -20,12 +20,12 @@ import (
 )
 
 var (
-	// syncFailedGrace is how long the hold state must read failed, on every
-	// read, before sync --wait gives up. A single failed read is not enough:
-	// the control plane can report failed for a moment while a rebuild is
-	// only starting. It is a duration and not a number of reads because the
-	// control plane refreshes the state less often than this command polls
-	// it, so consecutive reads can be the same sample.
+	// syncFailedGrace is how long the sync state must read failed, on every
+	// read, before sync --wait gives up. It guards against a failed read the
+	// operator might report only for a moment while a build starts. It is a
+	// duration and not a number of reads because the control plane refreshes
+	// the state less often than this command polls it, so consecutive reads
+	// can be the same sample.
 	syncFailedGrace = 5 * time.Second
 
 	// syncPollDelay is the delay between reads of the sandbox while waiting.
@@ -37,8 +37,8 @@ func newSync(sandbox *config.Sandbox) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "sync NAME",
-		Short: "Sync a sandbox with its baselines",
-		Long: `Sync a sandbox whose baselineSync.mode is manual with its baselines.
+		Short: "Sync a manual sandbox: rebuild it from its baselines and apply held-back changes",
+		Long: `Sync a sandbox whose sync.mode is manual.
 
 The sandbox's workloads are rebuilt from the current baselines, and changes
 held back until the next sync are applied. Workloads whose baselines haven't
@@ -98,6 +98,13 @@ func sbSync(cfg *config.SandboxSync, out, log io.Writer, name string) error {
 
 	fmt.Fprintln(log)
 	if err := waitForSynced(ctx, cfg, log, name); err != nil {
+		if errors.Is(err, errSyncModeAuto) {
+			// Nothing failed: the sandbox is rebuilt from its baselines
+			// as they change, which is more than a sync does.
+			fmt.Fprintf(log, "\nThe sandbox %q was set to mode auto during the sync, so there is no sync\n"+
+				"to wait for: it follows its baselines.\n", name)
+			return nil
+		}
 		var failed *syncFailedError
 		var timedOut *syncTimeoutError
 		switch {
@@ -123,18 +130,20 @@ func sbSync(cfg *config.SandboxSync, out, log io.Writer, name string) error {
 // synced field at all for a sandbox in mode auto, and a script reading it
 // would get null. The API always sends these fields.
 type syncOutput struct {
-	Mode          models.SandboxesBaselineSyncMode  `json:"mode"`
-	Synced        bool                              `json:"synced"`
-	PreviousState models.SandboxesBaselineSyncState `json:"previousState,omitempty"`
-	Message       string                            `json:"message"`
+	Mode           models.SandboxesSyncMode   `json:"mode"`
+	Synced         bool                       `json:"synced"`
+	PreviousState  models.SandboxesSyncState  `json:"previousState,omitempty"`
+	PreviousReason models.SandboxesSyncReason `json:"previousReason,omitempty"`
+	Message        string                     `json:"message"`
 }
 
 func newSyncOutput(resp *models.SandboxSyncResponse) *syncOutput {
 	return &syncOutput{
-		Mode:          resp.Mode,
-		Synced:        resp.Synced,
-		PreviousState: resp.PreviousState,
-		Message:       resp.Message,
+		Mode:           resp.Mode,
+		Synced:         resp.Synced,
+		PreviousState:  resp.PreviousState,
+		PreviousReason: resp.PreviousReason,
+		Message:        resp.Message,
 	}
 }
 
@@ -147,48 +156,72 @@ const (
 	// syncFailed: the build at the token of the sync failed.
 	syncFailed
 	// syncStopped: the sandbox can't hold any more, so the sync can't
-	// finish: its mode is not enforced or no longer manual, or it is
-	// being deleted.
+	// finish: its mode is not enforced, or it is being deleted.
 	syncStopped
+	// syncModeAuto: the mode was set to auto during the wait. The sandbox
+	// follows its baselines, so there is no sync to wait for and nothing
+	// failed.
+	syncModeAuto
 )
 
+// errSyncModeAuto ends a wait whose sandbox was set to mode auto.
+var errSyncModeAuto = errors.New("the sandbox was set to mode auto")
+
 // syncProgressOf reads the progress of a sync from a sandbox and describes
-// it. The sync is done when every workload holds at the token of the sync,
-// no change is held back from the cluster any more, and the sandbox is Ready.
+// it. The sync is done when the sandbox holds what the sync built (its state
+// is synced or outOfSync) and is Ready.
 //
-// The hold state is computed by the control plane against the token of the
-// latest sync, so a read made right after the sync call can't take the hold
-// of the previous build for this one.
+// The state is computed by the control plane against the token of the latest
+// sync, so a read made right after the sync call reads syncing, and can't
+// take the state of the previous build for this one.
+//
+// outOfSync, whatever its reason, means something changed again after the
+// sync: a baseline, or a change the control plane holds back (reason
+// ChangesHeldBack). The sync's own push sends the whole spec, so any change
+// held back from before it reached the cluster with it.
 func syncProgressOf(sb *models.Sandbox) (syncProgress, string) {
-	var bs *models.SandboxBaselineSyncStatus
+	var st *models.SandboxSyncStatus
 	ready := false
 	if sb.Status != nil {
-		bs = sb.Status.BaselineSync
+		st = sb.Status.Sync
 		ready = sb.Status.Ready
 	}
 	switch {
-	case bs == nil:
-		// The mode was set to auto, or the sandbox is being deleted.
-		return syncStopped, "the sandbox no longer reports a baseline sync state"
-	case bs.NotEnforced != nil:
-		return syncStopped, bs.NotEnforced.Message
-	case bs.Hold == models.SandboxesBaselineSyncHoldFailed:
-		return syncFailed, bs.Message
-	case bs.Hold == models.SandboxesBaselineSyncHoldPending:
-		// While the hold is pending, the message describes the build
-		// that the sync is replacing ("a refresh would change the
-		// clone"), which reads as if the sync had not started.
-		return syncInProgress, "Syncing: waiting for the workloads to hold at the current baselines"
-	case bs.Hold != models.SandboxesBaselineSyncHoldHeld:
-		// No hold state: the cluster is disconnected, and the message
-		// says so.
-		return syncInProgress, withDetail("Syncing", bs.Message)
-	case bs.ChangesPending:
-		return syncInProgress, withDetail("Syncing", bs.Message)
-	case !ready:
+	case !isManual(sb):
+		return syncModeAuto, "The sandbox was set to mode auto"
+	case st == nil:
+		return syncStopped, "the sandbox no longer reports a sync state"
+	}
+	switch st.State {
+	case models.SandboxesSyncStateNotEnforced:
+		return syncStopped, st.Message
+	case models.SandboxesSyncStateFailed:
+		return syncFailed, st.Message
+	case models.SandboxesSyncStateSynced, models.SandboxesSyncStateOutOfSync:
+		// The sandbox holds what the sync built. outOfSync says that
+		// something changed again since; that is for the next sync.
+	case models.SandboxesSyncStateUnknown:
+		// The state can't be told: the cluster is disconnected, or a
+		// workload's baseline is missing or not checked yet. Some of
+		// these clear on their own, so keep waiting, but say so rather
+		// than "Syncing".
+		return syncInProgress, withDetail("Unknown", st.Message)
+	default:
+		// syncing, or a state this CLI doesn't know: the message says
+		// what the sandbox waits for.
+		return syncInProgress, withDetail("Syncing", st.Message)
+	}
+	if !ready {
 		return syncInProgress, withDetail("Not Ready", sb.Status.Message)
 	}
 	return syncDone, withDetail("Synced", sb.Status.Message)
+}
+
+// isManual reports whether the spec of a sandbox sets the mode manual. The
+// API omits the block for a sandbox in mode auto.
+func isManual(sb *models.Sandbox) bool {
+	return sb.Spec != nil && sb.Spec.Sync != nil &&
+		sb.Spec.Sync.Mode == models.SandboxesSyncModeManual
 }
 
 func withDetail(what, detail string) string {
@@ -258,6 +291,7 @@ func waitForSynced(ctx context.Context, cfg *config.SandboxSync, log io.Writer, 
 	var (
 		failed    failedFor
 		failedErr error
+		modeAuto  bool
 		last      string
 	)
 	err := poll.NewPoll().
@@ -275,6 +309,13 @@ func waitForSynced(ctx context.Context, cfg *config.SandboxSync, log io.Writer, 
 			}
 			progress, msg := syncProgressOf(result.Payload)
 			last = msg
+			if progress == syncModeAuto {
+				// The mode is read from the spec, so it is final at
+				// the first read, unlike a failure.
+				modeAuto = true
+				spin.StopMessage(msg)
+				return true
+			}
 			isFailed := progress == syncFailed || progress == syncStopped
 			if failed.observe(isFailed, time.Now(), syncFailedGrace) {
 				failedErr = &syncFailedError{msg: msg, build: progress == syncFailed}
@@ -295,6 +336,8 @@ func waitForSynced(ctx context.Context, cfg *config.SandboxSync, log io.Writer, 
 			return false
 		})
 	switch {
+	case modeAuto:
+		return errSyncModeAuto
 	case failedErr != nil:
 		err = failedErr
 	case err != nil && ctx.Err() == nil:

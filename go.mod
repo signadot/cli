@@ -24,7 +24,7 @@ require (
 	github.com/nsf/jsondiff v0.0.0-20210926074059-1e845ec5d249
 	github.com/oklog/run v1.1.0
 	github.com/panta/machineid v1.0.2
-	github.com/signadot/go-sdk v0.3.9-0.20261209144851-bfead97b8779
+	github.com/signadot/go-sdk v0.3.9-0.20261210133821-126ba492cbd2
 	github.com/signadot/libconnect v0.1.1-0.20261029130001-02439954480c
 	github.com/spf13/cobra v1.8.1
 	github.com/spf13/viper v1.11.0

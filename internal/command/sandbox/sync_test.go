@@ -39,9 +39,9 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// manualSandbox is a manual sandbox as GET returns it, with the given hold
+// manualSandbox is a manual sandbox as GET returns it, with the given sync
 // state and readiness.
-func manualSandbox(hold models.SandboxesBaselineSyncHold, ready bool) *models.Sandbox {
+func manualSandbox(state models.SandboxesSyncState, ready bool) *models.Sandbox {
 	cluster := "c"
 	return &models.Sandbox{
 		Name:       "sb",
@@ -49,44 +49,50 @@ func manualSandbox(hold models.SandboxesBaselineSyncHold, ready bool) *models.Sa
 		CreatedAt:  "2026-12-01T10:00:00Z",
 		UpdatedAt:  "2026-12-01T10:00:00Z",
 		Spec: &models.SandboxSpec{
-			Cluster:      &cluster,
-			BaselineSync: &models.SandboxBaselineSync{Mode: models.SandboxesBaselineSyncModeManual},
+			Cluster: &cluster,
+			Sync:    &models.SandboxSync{Mode: models.SandboxesSyncModeManual},
 		},
 		Status: &models.SandboxReadiness{
 			Ready: ready,
-			BaselineSync: &models.SandboxBaselineSyncStatus{
-				Hold:  hold,
-				State: models.SandboxesBaselineSyncStateSynced,
-			},
+			Sync:  &models.SandboxSyncStatus{State: state},
 		},
 	}
 }
 
-// While the hold is pending the status message still describes the build the
-// sync replaces, so it is not shown as the progress of the sync. A message
-// about the present is.
+// The status message is shown as the progress of the sync: while syncing it
+// is what the sandbox waits for at the token of the sync.
 func TestSyncProgressMessage(t *testing.T) {
-	sb := manualSandbox(models.SandboxesBaselineSyncHoldPending, true)
-	sb.Status.BaselineSync.Message = "fork route: a refresh would change the clone"
-	if _, msg := syncProgressOf(sb); strings.Contains(msg, "refresh would change") {
-		t.Errorf("stale message shown while syncing: %q", msg)
+	sb := manualSandbox(models.SandboxesSyncStateSyncing, true)
+	if _, msg := syncProgressOf(sb); msg != "Syncing" {
+		t.Errorf("got %q", msg)
+	}
+	sb.Status.Sync.Message = "Waiting for: fork route (not held yet)"
+	if _, msg := syncProgressOf(sb); msg != "Syncing: Waiting for: fork route (not held yet)" {
+		t.Errorf("got %q", msg)
 	}
 
-	sb = manualSandbox("", false)
-	sb.Status.BaselineSync.Message = "cluster disconnected"
-	if _, msg := syncProgressOf(sb); msg != "Syncing: cluster disconnected" {
+	sb = manualSandbox(models.SandboxesSyncStateUnknown, false)
+	sb.Status.Sync.Reason = models.SandboxesSyncReasonClusterDisconnected
+	sb.Status.Sync.Message = "cluster disconnected"
+	if _, msg := syncProgressOf(sb); msg != "Unknown: cluster disconnected" {
 		t.Errorf("got %q", msg)
 	}
 }
 
 func TestSyncProgressOf(t *testing.T) {
 	const (
-		pending = models.SandboxesBaselineSyncHoldPending
-		held    = models.SandboxesBaselineSyncHoldHeld
-		failed  = models.SandboxesBaselineSyncHoldFailed
+		syncing   = models.SandboxesSyncStateSyncing
+		synced    = models.SandboxesSyncStateSynced
+		outOfSync = models.SandboxesSyncStateOutOfSync
+		failed    = models.SandboxesSyncStateFailed
+		unknown   = models.SandboxesSyncStateUnknown
 	)
 	edit := func(sb *models.Sandbox, f func(*models.Sandbox)) *models.Sandbox {
 		f(sb)
+		return sb
+	}
+	withReason := func(sb *models.Sandbox, reason models.SandboxesSyncReason) *models.Sandbox {
+		sb.Status.Sync.Reason = reason
 		return sb
 	}
 	for _, tc := range []struct {
@@ -94,28 +100,45 @@ func TestSyncProgressOf(t *testing.T) {
 		sb   *models.Sandbox
 		want syncProgress
 	}{
-		{"pending", manualSandbox(pending, true), syncInProgress},
-		{"held but not ready", manualSandbox(held, false), syncInProgress},
-		{"held and ready", manualSandbox(held, true), syncDone},
+		{"syncing", manualSandbox(syncing, true), syncInProgress},
+		{"synced but not ready", manualSandbox(synced, false), syncInProgress},
+		{"synced and ready", manualSandbox(synced, true), syncDone},
 		{"failed", manualSandbox(failed, false), syncFailed},
 		// A failing build wins over a sandbox that still reads Ready.
 		{"failed and ready", manualSandbox(failed, true), syncFailed},
-		{"held with a change still held back", edit(manualSandbox(held, true), func(sb *models.Sandbox) {
-			sb.Status.BaselineSync.ChangesPending = true
-		}), syncInProgress},
-		// A disconnected cluster reports no hold state.
-		{"no hold state", manualSandbox("", true), syncInProgress},
-		{"not enforced", edit(manualSandbox("", true), func(sb *models.Sandbox) {
-			sb.Status.BaselineSync = &models.SandboxBaselineSyncStatus{
-				NotEnforced: &models.SandboxBaselineSyncNotEnforced{Message: "not enforced: old operator"},
-			}
+		// The sync built, and a baseline moved again since: that is for
+		// the next sync.
+		{"out of sync again", withReason(manualSandbox(outOfSync, true),
+			models.SandboxesSyncReasonBaselineChanged), syncDone},
+		{"out of sync again, not ready", withReason(manualSandbox(outOfSync, false),
+			models.SandboxesSyncReasonBaselineChanged), syncInProgress},
+		// A change held back after the sync's push is for the next sync.
+		{"a change held back again", withReason(manualSandbox(outOfSync, true),
+			models.SandboxesSyncReasonChangesHeldBack), syncDone},
+		{"a change held back again, not ready", withReason(manualSandbox(outOfSync, false),
+			models.SandboxesSyncReasonChangesHeldBack), syncInProgress},
+		{"cluster disconnected", withReason(manualSandbox(unknown, true),
+			models.SandboxesSyncReasonClusterDisconnected), syncInProgress},
+		{"a state this CLI doesn't know", manualSandbox("somethingNew", true), syncInProgress},
+		{"not enforced", edit(manualSandbox(models.SandboxesSyncStateNotEnforced, true), func(sb *models.Sandbox) {
+			sb.Status.Sync.Reason = models.SandboxesSyncReasonOperatorUnsupported
+			sb.Status.Sync.Message = "not enforced: old operator"
 		}), syncStopped},
-		{"no baseline sync status", edit(manualSandbox(held, true), func(sb *models.Sandbox) {
-			sb.Status.BaselineSync = nil
+		{"no sync status", edit(manualSandbox(synced, true), func(sb *models.Sandbox) {
+			sb.Status.Sync = nil
 		}), syncStopped},
-		{"no status", edit(manualSandbox(held, true), func(sb *models.Sandbox) {
+		{"no status", edit(manualSandbox(synced, true), func(sb *models.Sandbox) {
 			sb.Status = nil
 		}), syncStopped},
+		// A sandbox set to auto has no block in its spec and no status.
+		{"set to auto", edit(manualSandbox(synced, true), func(sb *models.Sandbox) {
+			sb.Spec.Sync = nil
+			sb.Status.Sync = nil
+		}), syncModeAuto},
+		{"explicit auto", edit(manualSandbox(synced, true), func(sb *models.Sandbox) {
+			sb.Spec.Sync.Mode = models.SandboxesSyncModeAuto
+			sb.Status.Sync = nil
+		}), syncModeAuto},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got, msg := syncProgressOf(tc.sb); got != tc.want {
@@ -204,21 +227,21 @@ func syncConfig(t *testing.T, s *syncServer) *config.SandboxSync {
 }
 
 var syncStarted = &models.SandboxSyncResponse{
-	Mode:    models.SandboxesBaselineSyncModeManual,
+	Mode:    models.SandboxesSyncModeManual,
 	Synced:  true,
 	Message: "sync started",
 }
 
-func TestSyncWaitsUntilHeldAndReady(t *testing.T) {
+func TestSyncWaitsUntilSyncedAndReady(t *testing.T) {
 	const (
-		pending = models.SandboxesBaselineSyncHoldPending
-		held    = models.SandboxesBaselineSyncHoldHeld
+		syncing = models.SandboxesSyncStateSyncing
+		synced  = models.SandboxesSyncStateSynced
 	)
 	s := &syncServer{resp: syncStarted, gets: []*models.Sandbox{
-		manualSandbox(pending, true),
-		manualSandbox(pending, false),
-		manualSandbox(held, false),
-		manualSandbox(held, true),
+		manualSandbox(syncing, true),
+		manualSandbox(syncing, false),
+		manualSandbox(synced, false),
+		manualSandbox(synced, true),
 	}}
 	cfg := syncConfig(t, s)
 	var log strings.Builder
@@ -240,9 +263,9 @@ func TestSyncWaitsUntilHeldAndReady(t *testing.T) {
 // is only starting, not a failed sync.
 func TestSyncWaitToleratesABriefFailure(t *testing.T) {
 	s := &syncServer{resp: syncStarted, gets: []*models.Sandbox{
-		manualSandbox(models.SandboxesBaselineSyncHoldFailed, false),
-		manualSandbox(models.SandboxesBaselineSyncHoldPending, false),
-		manualSandbox(models.SandboxesBaselineSyncHoldHeld, true),
+		manualSandbox(models.SandboxesSyncStateFailed, false),
+		manualSandbox(models.SandboxesSyncStateSyncing, false),
+		manualSandbox(models.SandboxesSyncStateSynced, true),
 	}}
 	cfg := syncConfig(t, s)
 	if err := sbSync(cfg, io.Discard, io.Discard, "sb"); err != nil {
@@ -251,8 +274,8 @@ func TestSyncWaitToleratesABriefFailure(t *testing.T) {
 }
 
 func TestSyncWaitFailsOnALastingFailure(t *testing.T) {
-	sb := manualSandbox(models.SandboxesBaselineSyncHoldFailed, false)
-	sb.Status.BaselineSync.Message = "fork route: image pull failed"
+	sb := manualSandbox(models.SandboxesSyncStateFailed, false)
+	sb.Status.Sync.Message = "fork route: image pull failed"
 	s := &syncServer{resp: syncStarted, gets: []*models.Sandbox{sb}}
 	cfg := syncConfig(t, s)
 	start := time.Now()
@@ -273,17 +296,43 @@ func TestSyncWaitFailsOnALastingFailure(t *testing.T) {
 	}
 }
 
-// A sandbox that stops holding during the wait (set to auto, being deleted,
-// or on an operator that can't hold) ends the wait too, but nothing failed to
+// A sandbox set to auto during the wait follows its baselines: the wait ends
+// at once and it is not a failure.
+func TestSyncWaitEndsCleanlyWhenSetToAuto(t *testing.T) {
+	auto := manualSandbox(models.SandboxesSyncStateSynced, false)
+	auto.Spec.Sync = nil
+	auto.Status.Sync = nil
+	s := &syncServer{resp: syncStarted, gets: []*models.Sandbox{
+		manualSandbox(models.SandboxesSyncStateSyncing, false),
+		auto,
+	}}
+	cfg := syncConfig(t, s)
+	var log strings.Builder
+	if err := sbSync(cfg, io.Discard, &log, "sb"); err != nil {
+		t.Fatalf("sync: %v\n%s", err, log.String())
+	}
+	if got := s.getCount(); got != 2 {
+		t.Errorf("read the sandbox %d times, want 2", got)
+	}
+	if !strings.Contains(log.String(), "was set to mode auto during the sync") {
+		t.Errorf("unexpected output:\n%s", log.String())
+	}
+	if strings.Contains(log.String(), "was synced and is ready") || strings.Contains(log.String(), "failed") {
+		t.Errorf("reported as synced or failed:\n%s", log.String())
+	}
+}
+
+// A sandbox that stops holding during the wait (being deleted, or on an
+// operator that can't hold) ends the wait too, but nothing failed to
 // build: the advice to fix the spec would be wrong.
 func TestSyncWaitStopsWhenTheSandboxNoLongerHolds(t *testing.T) {
-	sb := manualSandbox(models.SandboxesBaselineSyncHoldHeld, true)
-	sb.Status.BaselineSync = nil
+	sb := manualSandbox(models.SandboxesSyncStateSynced, true)
+	sb.Status.Sync = nil
 	s := &syncServer{resp: syncStarted, gets: []*models.Sandbox{sb}}
 	cfg := syncConfig(t, s)
 	var log strings.Builder
 	err := sbSync(cfg, io.Discard, &log, "sb")
-	if err == nil || !strings.Contains(err.Error(), "no longer reports a baseline sync state") {
+	if err == nil || !strings.Contains(err.Error(), "no longer reports a sync state") {
 		t.Fatalf("got %v, want an error saying the sandbox stopped holding", err)
 	}
 	if strings.Contains(log.String(), "could not be rebuilt") {
@@ -296,7 +345,7 @@ func TestSyncWaitStopsWhenTheSandboxNoLongerHolds(t *testing.T) {
 
 func TestSyncWaitTimesOut(t *testing.T) {
 	s := &syncServer{resp: syncStarted, gets: []*models.Sandbox{
-		manualSandbox(models.SandboxesBaselineSyncHoldPending, false),
+		manualSandbox(models.SandboxesSyncStateSyncing, false),
 	}}
 	cfg := syncConfig(t, s)
 	cfg.WaitTimeout = 30 * time.Millisecond
@@ -305,7 +354,7 @@ func TestSyncWaitTimesOut(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "timed out") {
 		t.Fatalf("got %v, want a timeout", err)
 	}
-	if !strings.Contains(err.Error(), "last status: Syncing: waiting for the workloads") {
+	if !strings.Contains(err.Error(), "last status: Syncing") {
 		t.Errorf("the timeout doesn't say what was last read: %v", err)
 	}
 	for _, want := range []string{"did not finish within 30ms", "continues in the", "signadot sandbox get sb"} {
@@ -317,7 +366,7 @@ func TestSyncWaitTimesOut(t *testing.T) {
 
 func TestSyncNoWait(t *testing.T) {
 	s := &syncServer{resp: syncStarted, gets: []*models.Sandbox{
-		manualSandbox(models.SandboxesBaselineSyncHoldPending, false),
+		manualSandbox(models.SandboxesSyncStateSyncing, false),
 	}}
 	cfg := syncConfig(t, s)
 	cfg.Wait = false
@@ -338,10 +387,10 @@ func TestSyncNoWait(t *testing.T) {
 func TestSyncAutoSandboxDoesNotWait(t *testing.T) {
 	s := &syncServer{
 		resp: &models.SandboxSyncResponse{
-			Mode:    models.SandboxesBaselineSyncModeAuto,
-			Message: "the sandbox's baselineSync.mode is auto: it always follows its baselines",
+			Mode:    models.SandboxesSyncModeAuto,
+			Message: "the sandbox's sync.mode is auto: it always follows its baselines",
 		},
-		gets: []*models.Sandbox{manualSandbox(models.SandboxesBaselineSyncHoldPending, false)},
+		gets: []*models.Sandbox{manualSandbox(models.SandboxesSyncStateSyncing, false)},
 	}
 	cfg := syncConfig(t, s)
 	var log strings.Builder
@@ -358,7 +407,7 @@ func TestSyncAutoSandboxDoesNotWait(t *testing.T) {
 
 func TestSyncRefusedIsAnError(t *testing.T) {
 	s := &syncServer{code: http.StatusConflict, gets: []*models.Sandbox{
-		manualSandbox(models.SandboxesBaselineSyncHoldHeld, true),
+		manualSandbox(models.SandboxesSyncStateSynced, true),
 	}}
 	cfg := syncConfig(t, s)
 	err := sbSync(cfg, io.Discard, io.Discard, "sb")
@@ -372,7 +421,7 @@ func TestSyncRefusedIsAnError(t *testing.T) {
 
 func TestSyncJSONOutput(t *testing.T) {
 	s := &syncServer{resp: syncStarted, gets: []*models.Sandbox{
-		manualSandbox(models.SandboxesBaselineSyncHoldHeld, true),
+		manualSandbox(models.SandboxesSyncStateSynced, true),
 	}}
 	cfg := syncConfig(t, s)
 	cfg.OutputFormat = config.OutputFormatJSON
@@ -384,7 +433,7 @@ func TestSyncJSONOutput(t *testing.T) {
 	if err := json.Unmarshal([]byte(out.String()), &got); err != nil {
 		t.Fatalf("output is not the sync response: %v\n%s", err, out.String())
 	}
-	if !got.Synced || got.Mode != models.SandboxesBaselineSyncModeManual {
+	if !got.Synced || got.Mode != models.SandboxesSyncModeManual {
 		t.Errorf("got %+v", got)
 	}
 }
@@ -397,10 +446,10 @@ func TestSyncOutputAlwaysHasSynced(t *testing.T) {
 		t.Run(string(format), func(t *testing.T) {
 			s := &syncServer{
 				resp: &models.SandboxSyncResponse{
-					Mode:    models.SandboxesBaselineSyncModeAuto,
+					Mode:    models.SandboxesSyncModeAuto,
 					Message: "always follows its baselines",
 				},
-				gets: []*models.Sandbox{manualSandbox(models.SandboxesBaselineSyncHoldHeld, true)},
+				gets: []*models.Sandbox{manualSandbox(models.SandboxesSyncStateSynced, true)},
 			}
 			cfg := syncConfig(t, s)
 			cfg.OutputFormat = format
