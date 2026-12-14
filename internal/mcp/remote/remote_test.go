@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -94,5 +95,41 @@ func TestFirstFetchDoneOnFailure(t *testing.T) {
 	}
 	if r.Meta() != nil {
 		t.Fatal("unexpected metadata")
+	}
+}
+
+// Instructions are optional in the remote metadata: a server that does not
+// send them yields the same metadata as before.
+func TestFetchMetaInstructions(t *testing.T) {
+	const tools = `"tools":[{"name":"t1","inputSchema":{"type":"object"}}]`
+	for _, tc := range []struct {
+		name, body, want string
+	}{
+		{"with instructions", `{` + tools + `,"instructions":"use t1"}`, "use t1"},
+		{"without instructions", `{` + tools + `}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/meta" {
+					http.NotFound(w, r)
+					return
+				}
+				fmt.Fprint(w, tc.body)
+			}))
+			defer srv.Close()
+
+			r := NewRemoteManager(slog.New(slog.NewTextHandler(io.Discard, nil)),
+				&config.MCP{API: &config.API{MCPURL: srv.URL}})
+			meta, err := r.fetchMeta(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if meta.Instructions != tc.want {
+				t.Fatalf("instructions %q, want %q", meta.Instructions, tc.want)
+			}
+			if len(meta.Tools) != 1 || meta.Tools[0].Name != "t1" {
+				t.Fatalf("unexpected tools %v", meta.Tools)
+			}
+		})
 	}
 }
