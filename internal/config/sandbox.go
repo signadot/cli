@@ -62,6 +62,21 @@ func (c *SandboxDelete) AddFlags(cmd *cobra.Command) {
 	cmd.Flags().Var(&c.TemplateVals, "set", "--set var=val")
 }
 
+type SandboxSync struct {
+	*Sandbox
+
+	// Flags
+	Wait        bool
+	WaitTimeout time.Duration
+	Force       bool
+}
+
+func (c *SandboxSync) AddFlags(cmd *cobra.Command) {
+	cmd.Flags().BoolVar(&c.Wait, "wait", true, "wait for the sandbox to hold at the synced baselines and be Ready before returning")
+	cmd.Flags().DurationVar(&c.WaitTimeout, "wait-timeout", 3*time.Minute, "timeout when waiting for the sync to finish")
+	cmd.Flags().BoolVar(&c.Force, "force", false, "sync even when the sandbox reports that a sync would fail")
+}
+
 type SandboxGet struct {
 	*Sandbox
 }

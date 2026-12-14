@@ -20,6 +20,7 @@ func New(api *config.API) *cobra.Command {
 		newList(cfg),
 		newApply(cfg),
 		newDelete(cfg),
+		newSync(cfg),
 		newGetEnv(cfg),
 		newGetFiles(cfg),
 	)

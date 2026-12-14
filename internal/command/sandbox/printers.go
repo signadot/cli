@@ -22,6 +22,7 @@ type sandboxRow struct {
 	Description string `sdtab:"DESCRIPTION,trunc"`
 	Cluster     string `sdtab:"CLUSTER"`
 	Created     string `sdtab:"CREATED"`
+	Sync        string `sdtab:"SYNC"`
 	Status      string `sdtab:"STATUS"`
 }
 
@@ -40,6 +41,7 @@ func printSandboxTable(out io.Writer, sbs []*models.Sandbox) error {
 			Description: sb.Spec.Description,
 			Cluster:     *sb.Spec.Cluster,
 			Created:     timeago.NoMax(timeago.English).Format(createdAt),
+			Sync:        syncSummary(sb, false),
 			Status:      readiness(sb.Status),
 		})
 	}
@@ -58,6 +60,7 @@ func printSandboxDetails(cfg *config.Sandbox, out io.Writer, sb *models.Sandbox)
 	fmt.Fprintf(tw, "TTL:\t%s\n", formatTTL(sb))
 	fmt.Fprintf(tw, "Dashboard page:\t%s\n", cfg.SandboxDashboardURL(sb.Name))
 	fmt.Fprintf(tw, "Status:\t%s (%s: %s)\n", readiness(sb.Status), sb.Status.Reason, sb.Status.Message)
+	printSync(tw, sb)
 
 	if err := tw.Flush(); err != nil {
 		return err
@@ -71,6 +74,47 @@ func printSandboxDetails(cfg *config.Sandbox, out io.Writer, sb *models.Sandbox)
 	}
 
 	return nil
+}
+
+// syncSummary is the sync mode of a sandbox and, for a manual one, its
+// state: "auto", "manual (outOfSync)". With withReason the reason of the
+// state is added when there is one: "manual (outOfSync: BaselineChanged)".
+func syncSummary(sb *models.Sandbox, withReason bool) string {
+	mode := models.SandboxesSyncModeAuto
+	if sb.Spec != nil && sb.Spec.Sync != nil && sb.Spec.Sync.Mode != "" {
+		mode = sb.Spec.Sync.Mode
+	}
+	st := syncStatus(sb)
+	switch {
+	case st == nil || st.State == "":
+		return string(mode)
+	case withReason && st.Reason != "":
+		return fmt.Sprintf("%s (%s: %s)", mode, st.State, st.Reason)
+	}
+	return fmt.Sprintf("%s (%s)", mode, st.State)
+}
+
+func syncStatus(sb *models.Sandbox) *models.SandboxSyncStatus {
+	if sb.Status == nil {
+		return nil
+	}
+	return sb.Status.Sync
+}
+
+// printSync prints the sync mode of a sandbox and, for a manual one, what its
+// status says about it.
+func printSync(tw io.Writer, sb *models.Sandbox) {
+	fmt.Fprintf(tw, "Sync:\t%s\n", syncSummary(sb, true))
+	st := syncStatus(sb)
+	if st == nil {
+		return
+	}
+	if st.Message != "" {
+		fmt.Fprintf(tw, "Sync Message:\t%s\n", st.Message)
+	}
+	if st.SyncedAt != "" {
+		fmt.Fprintf(tw, "Synced At:\t%s\n", utils.FormatTimestamp(st.SyncedAt))
+	}
 }
 
 func readiness(status *models.SandboxReadiness) string {
