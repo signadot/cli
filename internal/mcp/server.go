@@ -61,6 +61,23 @@ func NewServer(cfg *config.MCP) *Server {
 		Name: "signadot-mcp-server",
 	}, serverOptions)
 
+	// Serve the hosted MCP server's instructions as our own. They come with
+	// the remote metadata, which is fetched after the server is created (see
+	// Run), so they are set on the initialize reply rather than in the server
+	// options. Instructions are sent once per session: a later change does
+	// not reach a session that is already open.
+	srv.mcpServer.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			res, err := next(ctx, method, req)
+			if initRes, ok := res.(*mcp.InitializeResult); ok && err == nil {
+				if meta := srv.remoteManager.Meta(); meta != nil {
+					initRes.Instructions = meta.Instructions
+				}
+			}
+			return res, err
+		}
+	})
+
 	// Create authentication monitor
 	srv.authMonitor = authmonitor.NewMonitor(cfg.API)
 
@@ -70,6 +87,10 @@ func NewServer(cfg *config.MCP) *Server {
 }
 
 func (s *Server) Run(ctx context.Context) error {
+	return s.run(ctx, &mcp.StdioTransport{})
+}
+
+func (s *Server) run(ctx context.Context, transport mcp.Transport) error {
 	// Setup tools
 	s.tools.Setup()
 
@@ -93,7 +114,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.authMonitor.Run(ctx, 5*time.Second)
 
 	// Run the mcp server
-	return s.mcpServer.Run(ctx, &mcp.StdioTransport{})
+	return s.mcpServer.Run(ctx, transport)
 }
 
 func (s *Server) OnMetaChange(ctx context.Context, meta *remote.Meta) {

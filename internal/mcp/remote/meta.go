@@ -14,6 +14,8 @@ import (
 // Meta represents the metadata exposed by the remote MCP server.
 type Meta struct {
 	Tools []*mcp.Tool `json:"tools"`
+	// Instructions are the remote server's instructions, if it exposes them.
+	Instructions string `json:"instructions,omitempty"`
 }
 
 // updateMeta fetches and updates the cached metadata.
