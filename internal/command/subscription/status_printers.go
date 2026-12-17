@@ -13,11 +13,12 @@ import (
 
 // CLI-owned output type mirroring the subscription API response: the SDK model
 // is omitempty, so a disabled feature would lose "enabled": false. Features is
-// always a list; plan/trial are null when absent.
+// always a list; trial is omitted when absent, matching the API (it sends no
+// "trial" key rather than "trial": null).
 type jsonSubscription struct {
 	Plan     *jsonPlan        `json:"plan"`
 	Features []jsonFeature    `json:"features"`
-	Trial    *jsonTrialStatus `json:"trial"`
+	Trial    *jsonTrialStatus `json:"trial,omitempty"`
 }
 
 type jsonPlan struct {

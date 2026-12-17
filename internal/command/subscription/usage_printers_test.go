@@ -105,7 +105,7 @@ func TestBreakdownRowsSuppressedForSingleSource(t *testing.T) {
 	}
 }
 
-func TestToJSONSubscriptionPreservesDisabledFeatureAndNullTrial(t *testing.T) {
+func TestToJSONSubscriptionPreservesDisabledFeatureAndOmitsTrial(t *testing.T) {
 	sub := &models.BillingSubscriptionInfo{
 		Plan: &models.BillingSubscriptionInfoPlan{Name: "enterprise", Version: 16},
 		Features: []*models.BillingSubscriptionFeature{
@@ -118,8 +118,38 @@ func TestToJSONSubscriptionPreservesDisabledFeatureAndNullTrial(t *testing.T) {
 	if !strings.Contains(s, `"enabled":false`) {
 		t.Errorf("disabled feature lost enabled:false\n%s", s)
 	}
-	if !strings.Contains(s, `"trial":null`) {
-		t.Errorf("absent trial should serialize as null\n%s", s)
+	// Match the API, which omits the "trial" key when there's no trial rather
+	// than emitting "trial": null.
+	if strings.Contains(s, `"trial"`) {
+		t.Errorf("absent trial should be omitted, not serialized\n%s", s)
+	}
+}
+
+func TestToJSONSubscriptionIncludesTrialWhenPresent(t *testing.T) {
+	sub := &models.BillingSubscriptionInfo{
+		Plan:  &models.BillingSubscriptionInfoPlan{Name: "team", Version: 3},
+		Trial: &models.SubscriptionsTrial{EndsAt: "2026-12-26T10:06:35Z"},
+	}
+	b, _ := json.Marshal(toJSONSubscription(sub))
+	s := string(b)
+	if !strings.Contains(s, `"endsAt":"2026-12-26T10:06:35Z"`) {
+		t.Errorf("present trial should be serialized\n%s", s)
+	}
+}
+
+func TestFormatTrialEnd(t *testing.T) {
+	now := time.Now()
+	future := now.Add(9 * 24 * time.Hour).Format(time.RFC3339)
+	past := now.Add(-48 * time.Hour).Format(time.RFC3339)
+
+	if got := formatTrialEnd(future); !strings.Contains(got, "(in ") {
+		t.Errorf("future trial end should read \"(in ...)\": %q", got)
+	}
+	if got := formatTrialEnd(past); !strings.Contains(got, "(ended ") || !strings.Contains(got, "ago)") {
+		t.Errorf("past trial end should read \"(ended ... ago)\": %q", got)
+	}
+	if got := formatTrialEnd("not-a-timestamp"); got != "not-a-timestamp" {
+		t.Errorf("unparseable timestamp should be returned as-is, got %q", got)
 	}
 }
 

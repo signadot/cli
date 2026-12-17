@@ -1,6 +1,7 @@
 package subscription
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/signadot/cli/internal/config"
 	"github.com/signadot/cli/internal/print"
 	usageclient "github.com/signadot/go-sdk/client/usage"
+	"github.com/signadot/go-sdk/transport"
 	"github.com/spf13/cobra"
 )
 
@@ -55,7 +57,7 @@ func runUsage(cfg *config.SubscriptionUsage, out io.Writer) error {
 
 	resp, err := cfg.Client.Usage.GetUsage(params, nil)
 	if err != nil {
-		return err
+		return apiErrorMessage(err)
 	}
 
 	switch cfg.OutputFormat {
@@ -86,6 +88,18 @@ func validateClosedMonth(month string) error {
 	return nil
 }
 
+// apiErrorMessage unwraps the go-sdk's "<HTTP status>: <server message>"
+// wrapping to the server message alone, so e.g. an unknown --id surfaces the
+// server's "unknown usage id ...; one of: ..." without a leaking
+// "400 Bad Request:" prefix. Non-API errors (transport, timeouts) pass through.
+func apiErrorMessage(err error) error {
+	var apiErr *transport.APIError
+	if errors.As(err, &apiErr) && apiErr.Error() != "" {
+		return errors.New(apiErr.Error())
+	}
+	return err
+}
+
 func runUsageHistory(cfg *config.SubscriptionUsage, out io.Writer) error {
 	params := usageclient.NewGetUsageHistoryParams().
 		WithOrgName(cfg.Org).
@@ -96,7 +110,7 @@ func runUsageHistory(cfg *config.SubscriptionUsage, out io.Writer) error {
 
 	resp, err := cfg.Client.Usage.GetUsageHistory(params, nil)
 	if err != nil {
-		return err
+		return apiErrorMessage(err)
 	}
 
 	switch cfg.OutputFormat {
