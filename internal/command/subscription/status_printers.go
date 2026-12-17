@@ -5,8 +5,9 @@ import (
 	"io"
 	"strings"
 	"text/tabwriter"
+	"time"
 
-	"github.com/signadot/cli/internal/utils"
+	"github.com/docker/go-units"
 	"github.com/signadot/go-sdk/models"
 )
 
@@ -56,13 +57,29 @@ func printSubscriptionDetails(out io.Writer, sub *models.BillingSubscriptionInfo
 
 	fmt.Fprintf(tw, "Plan:\t%s\n", planName(sub.Plan))
 	if sub.Trial != nil && sub.Trial.EndsAt != "" {
-		fmt.Fprintf(tw, "Trial ends:\t%s\n", utils.FormatTimestamp(sub.Trial.EndsAt))
+		fmt.Fprintf(tw, "Trial ends:\t%s\n", formatTrialEnd(sub.Trial.EndsAt))
 	}
 	if feats := enabledFeatures(sub.Features); feats != "" {
 		fmt.Fprintf(tw, "Features:\t%s\n", feats)
 	}
 
 	return tw.Flush()
+}
+
+// formatTrialEnd renders a trial end date with a relative hint. Unlike the
+// shared utils.FormatTimestamp, it handles future dates: the trial end is in
+// the future, where time.Since would be negative and print "(... ago)".
+func formatTrialEnd(ts string) string {
+	t, err := time.Parse(time.RFC3339, ts)
+	if err != nil {
+		return ts
+	}
+	local := t.Local().Format(time.RFC1123)
+	d := time.Until(t)
+	if d > 0 {
+		return fmt.Sprintf("%s (in %s)", local, units.HumanDuration(d))
+	}
+	return fmt.Sprintf("%s (ended %s ago)", local, units.HumanDuration(-d))
 }
 
 // planName renders the plan as "name (vN)", falling back cleanly when the plan

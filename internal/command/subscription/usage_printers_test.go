@@ -77,7 +77,7 @@ func TestPrintUsageTableTwoSections(t *testing.T) {
 	out := buf.String()
 	for _, want := range []string{
 		"Quotas (reset 2999-01-01 00:00 UTC", "Limits (enforced continuously, no reset)",
-		"INCLUDED", "ADDITIONAL", "11,111", "26,000", "42.7%", "1,000", "25,000",
+		"BASE", "ADDONS", "11,111", "26,000", "42.7%", "1,000", "25,000",
 		"tests", "601", "jobs", "211", "Clusters", "unlimited",
 	} {
 		if !strings.Contains(out, want) {

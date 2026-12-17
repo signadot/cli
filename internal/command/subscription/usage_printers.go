@@ -151,7 +151,7 @@ func printUsageTable(out io.Writer, resp *models.UsageResponse) error {
 	if len(quotas) > 0 {
 		fmt.Fprintf(out, "Quotas%s\n\n", resetSuffix(firstWindowEnd(quotas)))
 		tw := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
-		io.WriteString(tw, "NAME\tUSED\tCAP\t%USED\tINCLUDED\tADDITIONAL\n")
+		io.WriteString(tw, "NAME\tUSED\tCAP\t%USED\tBASE\tADDONS\n")
 		for _, it := range quotas {
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
 				usageName(it.DisplayName, it.ID),

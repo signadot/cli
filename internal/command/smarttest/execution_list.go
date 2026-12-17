@@ -102,10 +102,26 @@ func xList(cfg *config.SmartTestExecList, wOut, wErr io.Writer, args []string) e
 	case config.OutputFormatDefault:
 		return printTestExecutionsTable(wOut, txs)
 	case config.OutputFormatJSON:
-		return print.RawJSON(wOut, txs)
+		return print.RawJSON(wOut, wrapExecutions(txs))
 	case config.OutputFormatYAML:
-		return print.RawYAML(wOut, txs)
+		return print.RawYAML(wOut, wrapExecutions(txs))
 	default:
 		return fmt.Errorf("unsupported output format: %q", cfg.OutputFormat)
 	}
+}
+
+// execListItem preserves the historical {"execution": {...}} wrapper for
+// -o json/yaml output, so scripts using `.[].execution.id` keep working. Only
+// the per-item "cursor" is dropped: the API no longer returns it and the CLI
+// never accepted it back.
+type execListItem struct {
+	Execution *models.TestExecution `json:"execution"`
+}
+
+func wrapExecutions(txs []*models.TestExecution) []execListItem {
+	items := make([]execListItem, len(txs))
+	for i, tx := range txs {
+		items[i] = execListItem{Execution: tx}
+	}
+	return items
 }

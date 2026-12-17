@@ -33,14 +33,17 @@ func list(cfg *config.JobList, out io.Writer) error {
 		return err
 	}
 	// The v2 list endpoint returns a paginated {items,nextCursor,hasMore}
-	// envelope (the go-sdk defaults the opt-in to "pagination"). Bound the walk
-	// to --limit (default 500, the old server-side cap): request up to the
-	// limit per page (server max 500) so the common case is a single request,
-	// and stop once the limit is reached. --all (or --limit 0) walks every
-	// page, which can be very slow on a large org.
+	// envelope (the go-sdk defaults the opt-in to "pagination"). --limit alone
+	// controls fetching: default 500 (the old server-side cap), requested as a
+	// single page (server max 500) so the common case is one request; --limit 0
+	// walks every page, which can be very slow on a large org. --all only
+	// selects which phases the table shows, not how much is fetched.
 	const maxPageSize = int64(500)
 	limit := cfg.Limit
-	unbounded := cfg.ShowAll || limit <= 0
+	if limit < 0 {
+		return fmt.Errorf("--limit must be 0 (no limit) or positive")
+	}
+	unbounded := limit == 0
 	pageSize := maxPageSize
 	if !unbounded && int64(limit) < pageSize {
 		pageSize = int64(limit)
