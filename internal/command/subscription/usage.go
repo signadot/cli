@@ -3,6 +3,7 @@ package subscription
 import (
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/signadot/cli/internal/config"
 	"github.com/signadot/cli/internal/print"
@@ -41,6 +42,9 @@ func runUsage(cfg *config.SubscriptionUsage, out io.Writer) error {
 	// A past month reads the closed-month history endpoint (/usage/history);
 	// with no --month we report the live current-month usage (/usage).
 	if cfg.Month != "" {
+		if err := validateClosedMonth(cfg.Month); err != nil {
+			return err
+		}
 		return runUsageHistory(cfg, out)
 	}
 
@@ -58,12 +62,28 @@ func runUsage(cfg *config.SubscriptionUsage, out io.Writer) error {
 	case config.OutputFormatDefault:
 		return printUsageTable(out, resp.Payload)
 	case config.OutputFormatJSON:
-		return print.RawJSON(out, resp.Payload)
+		return print.RawJSON(out, toJSONUsage(resp.Payload))
 	case config.OutputFormatYAML:
-		return print.RawYAML(out, resp.Payload)
+		return print.RawYAML(out, toJSONUsage(resp.Payload))
 	default:
 		return fmt.Errorf("unsupported output format: %q", cfg.OutputFormat)
 	}
+}
+
+// validateClosedMonth rejects a --month that is the current or a future UTC
+// month, client-side, with CLI-oriented wording (the server's error cites the
+// HTTP endpoint, which is meaningless to a CLI user).
+func validateClosedMonth(month string) error {
+	t, err := time.Parse("2006-01", month)
+	if err != nil {
+		return fmt.Errorf("--month must be a UTC month as YYYY-MM, got %q", month)
+	}
+	now := time.Now().UTC()
+	current := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	if !t.Before(current) {
+		return fmt.Errorf("--month %q must be a closed past month; omit --month to see the current month", month)
+	}
+	return nil
 }
 
 func runUsageHistory(cfg *config.SubscriptionUsage, out io.Writer) error {
@@ -83,9 +103,9 @@ func runUsageHistory(cfg *config.SubscriptionUsage, out io.Writer) error {
 	case config.OutputFormatDefault:
 		return printUsageHistoryTable(out, resp.Payload)
 	case config.OutputFormatJSON:
-		return print.RawJSON(out, resp.Payload)
+		return print.RawJSON(out, toJSONUsageHistory(resp.Payload))
 	case config.OutputFormatYAML:
-		return print.RawYAML(out, resp.Payload)
+		return print.RawYAML(out, toJSONUsageHistory(resp.Payload))
 	default:
 		return fmt.Errorf("unsupported output format: %q", cfg.OutputFormat)
 	}

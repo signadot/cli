@@ -10,7 +10,7 @@ func New(api *config.API) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:     "subscription",
-		Short:   "Inspect the org's subscription: plan, trial, and usage",
+		Short:   "Inspect the org's subscription: plan, features, trial, and usage",
 		Aliases: []string{"sub"},
 	}
 

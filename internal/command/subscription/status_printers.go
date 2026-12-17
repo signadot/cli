@@ -10,6 +10,47 @@ import (
 	"github.com/signadot/go-sdk/models"
 )
 
+// CLI-owned output type mirroring the subscription API response: the SDK model
+// is omitempty, so a disabled feature would lose "enabled": false. Features is
+// always a list; plan/trial are null when absent.
+type jsonSubscription struct {
+	Plan     *jsonPlan        `json:"plan"`
+	Features []jsonFeature    `json:"features"`
+	Trial    *jsonTrialStatus `json:"trial"`
+}
+
+type jsonPlan struct {
+	Name    string `json:"name"`
+	Version int64  `json:"version"`
+}
+
+type jsonFeature struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"displayName"`
+	Enabled     bool   `json:"enabled"`
+}
+
+type jsonTrialStatus struct {
+	EndsAt string `json:"endsAt"`
+}
+
+func toJSONSubscription(sub *models.BillingSubscriptionInfo) jsonSubscription {
+	out := jsonSubscription{Features: make([]jsonFeature, 0, len(sub.Features))}
+	if sub.Plan != nil {
+		out.Plan = &jsonPlan{Name: sub.Plan.Name, Version: sub.Plan.Version}
+	}
+	if sub.Trial != nil {
+		out.Trial = &jsonTrialStatus{EndsAt: sub.Trial.EndsAt}
+	}
+	for _, f := range sub.Features {
+		if f == nil {
+			continue
+		}
+		out.Features = append(out.Features, jsonFeature{ID: f.ID, DisplayName: f.DisplayName, Enabled: f.Enabled})
+	}
+	return out
+}
+
 func printSubscriptionDetails(out io.Writer, sub *models.BillingSubscriptionInfo) error {
 	tw := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
 

@@ -15,7 +15,7 @@ func newStatus(sub *config.Subscription) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "status",
-		Short: "Show the org's subscription plan, trial, and management status",
+		Short: "Show the org's subscription plan, features, and trial",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runStatus(cfg, cmd.OutOrStdout())
@@ -41,9 +41,9 @@ func runStatus(cfg *config.SubscriptionStatus, out io.Writer) error {
 	case config.OutputFormatDefault:
 		return printSubscriptionDetails(out, resp.Payload)
 	case config.OutputFormatJSON:
-		return print.RawJSON(out, resp.Payload)
+		return print.RawJSON(out, toJSONSubscription(resp.Payload))
 	case config.OutputFormatYAML:
-		return print.RawYAML(out, resp.Payload)
+		return print.RawYAML(out, toJSONSubscription(resp.Payload))
 	default:
 		return fmt.Errorf("unsupported output format: %q", cfg.OutputFormat)
 	}
