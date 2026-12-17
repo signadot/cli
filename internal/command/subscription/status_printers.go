@@ -11,13 +11,14 @@ import (
 	"github.com/signadot/go-sdk/models"
 )
 
-// CLI-owned output type mirroring the subscription API response: the SDK model
-// is omitempty, so a disabled feature would lose "enabled": false. Features is
-// always a list; trial is omitted when absent, matching the API (it sends no
-// "trial" key rather than "trial": null).
+// CLI-owned output type mirroring the subscription API response. The SDK model
+// is omitempty on the scalars, so a disabled feature would lose "enabled":
+// false — jsonFeature below forces those through. Presence matches the API:
+// features is omitted when empty, and trial is omitted when absent (the API
+// sends no key rather than null).
 type jsonSubscription struct {
 	Plan     *jsonPlan        `json:"plan"`
-	Features []jsonFeature    `json:"features"`
+	Features []jsonFeature    `json:"features,omitempty"`
 	Trial    *jsonTrialStatus `json:"trial,omitempty"`
 }
 
