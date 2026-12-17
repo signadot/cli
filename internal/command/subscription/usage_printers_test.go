@@ -90,6 +90,48 @@ func TestPrintUsageTableTwoSections(t *testing.T) {
 	}
 }
 
+// A capped limit renders the same columns as a quota (USED/CAP/%USED/BASE/
+// ADDONS) — not just NAME/USED/CAP — so a limit with add-ons shows its split.
+func TestPrintUsageTableLimitWithCap(t *testing.T) {
+	resp := &models.UsageResponse{Items: []*models.UsageItem{
+		{ID: "concurrentDevboxes", DisplayName: "Concurrent Devboxes", Kind: models.UsageKindLimit,
+			Cap: i64(60), Base: i64(50), Additional: i64(10), Used: 24, PercentUsed: f64(40)},
+	}}
+	var buf bytes.Buffer
+	if err := printUsageTable(&buf, resp); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"Limits (enforced continuously, no reset)",
+		"NAME", "USED", "CAP", "%USED", "BASE", "ADDONS",
+		"Concurrent Devboxes", "24", "60", "40%", "50", "10",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("capped-limit table missing %q\n%s", want, out)
+		}
+	}
+}
+
+// An --id filter that matches nothing prints a friendly line instead of empty
+// output (and exit 0), for both the current-month and closed-month tables.
+func TestPrintUsageTableNoMatchingItems(t *testing.T) {
+	var buf bytes.Buffer
+	if err := printUsageTable(&buf, &models.UsageResponse{}); err != nil {
+		t.Fatal(err)
+	}
+	if out := buf.String(); !strings.Contains(out, "No matching usage items.") {
+		t.Errorf("empty usage should print a no-match line, got %q", out)
+	}
+	buf.Reset()
+	if err := printUsageHistoryTable(&buf, &models.UsageHistoryResponse{Month: "2026-01"}); err != nil {
+		t.Fatal(err)
+	}
+	if out := buf.String(); !strings.Contains(out, "No matching usage items.") {
+		t.Errorf("empty history should print a no-match line, got %q", out)
+	}
+}
+
 // a breakdown with a single non-zero part collapses to the total (no sub-rows).
 func TestBreakdownRowsSuppressedForSingleSource(t *testing.T) {
 	resp := &models.UsageResponse{Items: []*models.UsageItem{

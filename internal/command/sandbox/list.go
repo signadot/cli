@@ -31,11 +31,12 @@ func list(cfg *config.SandboxList, out io.Writer) error {
 		return err
 	}
 	// The v2 list endpoint returns a paginated {items,nextCursor,hasMore}
-	// envelope (the go-sdk defaults the opt-in to "pagination"). Walk every
-	// page so the output is the full list (the legacy call returned them all);
-	// request the server max page size so large orgs aren't one request per 50.
+	// envelope (the go-sdk transport sends signadot-api-opt-in: pagination on
+	// every request). Walk every page so the output is the full list (the
+	// legacy call returned them all); request the server max page size so large
+	// orgs aren't one request per 50.
 	pageSize := int64(500)
-	var items []*models.Sandbox
+	items := []*models.Sandbox{}
 	var cursor *string
 	for {
 		params := sandboxes.NewListSandboxesParams().WithOrgName(cfg.Org).WithPageSize(&pageSize)

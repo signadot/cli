@@ -66,9 +66,10 @@ func runList(out io.Writer, cfg *config.LocalOverrideList) error {
 
 func getSandboxes(cfg *config.LocalOverrideList) ([]*models.Sandbox, error) {
 	// The v2 list endpoint returns a paginated {items,nextCursor,hasMore}
-	// envelope (the go-sdk defaults the opt-in to "pagination"). Walk every
-	// page so overrides are computed over all sandboxes; request the server max
-	// page size so large orgs aren't one request per 50.
+	// envelope (the go-sdk transport sends signadot-api-opt-in: pagination on
+	// every request). Walk every page so overrides are computed over all
+	// sandboxes; request the server max page size so large orgs aren't one
+	// request per 50.
 	pageSize := int64(500)
 	var items []*models.Sandbox
 	var cursor *string

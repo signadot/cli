@@ -148,20 +148,17 @@ func printUsageTable(out io.Writer, resp *models.UsageResponse) error {
 		}
 	}
 
+	if len(quotas) == 0 && len(limits) == 0 {
+		fmt.Fprintln(out, "No matching usage items.")
+		return nil
+	}
+
 	if len(quotas) > 0 {
 		fmt.Fprintf(out, "Quotas%s\n\n", resetSuffix(firstWindowEnd(quotas)))
 		tw := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
 		io.WriteString(tw, "NAME\tUSED\tCAP\t%USED\tBASE\tADDONS\n")
 		for _, it := range quotas {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
-				usageName(it.DisplayName, it.ID),
-				comma(it.Used),
-				quotaCapCell(it),
-				percentCell(it.PercentUsed),
-				ptrComma(it.Base),
-				ptrComma(it.Additional),
-			)
-			writeBreakdownRows(tw, it.UsedBreakdown, 6)
+			writeUsageRow(tw, it)
 		}
 		tw.Flush()
 	}
@@ -172,14 +169,9 @@ func printUsageTable(out io.Writer, resp *models.UsageResponse) error {
 		}
 		fmt.Fprint(out, "Limits (enforced continuously, no reset)\n\n")
 		tw := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
-		fmt.Fprintln(tw, "NAME\tUSED\tCAP")
+		io.WriteString(tw, "NAME\tUSED\tCAP\t%USED\tBASE\tADDONS\n")
 		for _, it := range limits {
-			fmt.Fprintf(tw, "%s\t%s\t%s\n",
-				usageName(it.DisplayName, it.ID),
-				comma(it.Used),
-				limitCapCell(it),
-			)
-			writeBreakdownRows(tw, it.UsedBreakdown, 3)
+			writeUsageRow(tw, it)
 		}
 		tw.Flush()
 	}
@@ -187,9 +179,29 @@ func printUsageTable(out io.Writer, resp *models.UsageResponse) error {
 	return nil
 }
 
+// writeUsageRow prints one quota or limit row. Quotas and limits share the same
+// columns (NAME/USED/CAP/%USED/BASE/ADDONS) and the same nil/unlimited cap
+// rendering, so the two sections line up and never disagree on what "no cap"
+// looks like.
+func writeUsageRow(tw io.Writer, it *models.UsageItem) {
+	fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
+		usageName(it.DisplayName, it.ID),
+		comma(it.Used),
+		capCell(it),
+		percentCell(it.PercentUsed),
+		ptrComma(it.Base),
+		ptrComma(it.Additional),
+	)
+	writeBreakdownRows(tw, it.UsedBreakdown, 6)
+}
+
 // --- closed-month usage history (/usage/history): usage only ---
 
 func printUsageHistoryTable(out io.Writer, resp *models.UsageHistoryResponse) error {
+	if len(resp.Items) == 0 {
+		fmt.Fprintln(out, "No matching usage items.")
+		return nil
+	}
 	if resp.Month != "" {
 		fmt.Fprintf(out, "Usage for %s (closed month)\n\n", resp.Month)
 	}
@@ -214,20 +226,10 @@ func usageName(displayName, id string) string {
 	return id
 }
 
-// quotaCapCell is the cap for a quota row: a number, "unlimited", or "-".
-func quotaCapCell(it *models.UsageItem) string {
-	if it.Unlimited {
-		return "unlimited"
-	}
-	if it.Cap == nil {
-		return "-"
-	}
-	return comma(*it.Cap)
-}
-
-// limitCapCell is the cap for a limit row (shows "unlimited" rather than a
-// make-up, since limits have no add-on split column).
-func limitCapCell(it *models.UsageItem) string {
+// capCell is the cap for any usage row. A quota and a limit render a missing
+// cap the same way: an explicit Unlimited flag, or no cap at all, both show
+// "unlimited" (the API sends a null cap precisely when the item is uncapped).
+func capCell(it *models.UsageItem) string {
 	if it.Unlimited || it.Cap == nil {
 		return "unlimited"
 	}

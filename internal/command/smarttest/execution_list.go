@@ -36,7 +36,10 @@ func xList(cfg *config.SmartTestExecList, wOut, wErr io.Writer, args []string) e
 	// --limit 0 walks the org's whole execution history (can be very slow).
 	const maxPageSize = int64(200)
 	limit := cfg.Limit
-	unbounded := limit <= 0
+	if limit < 0 {
+		return fmt.Errorf("--limit must be 0 (no limit) or positive")
+	}
+	unbounded := limit == 0
 	pageSize := maxPageSize
 	if !unbounded && int64(limit) < pageSize {
 		pageSize = int64(limit)
@@ -72,8 +75,8 @@ func xList(cfg *config.SmartTestExecList, wOut, wErr io.Writer, args []string) e
 		params.WithLabel(cfg.Labels.ToQueryFilter())
 	}
 	// The query endpoint returns a paginated {items,nextCursor,hasMore}
-	// envelope (the go-sdk defaults the opt-in to "pagination"); page through
-	// up to the limit set above.
+	// envelope (the go-sdk transport sends signadot-api-opt-in: pagination on
+	// every request); page through up to the limit set above.
 	var txs []*models.TestExecution
 	var cursor *string
 	for {

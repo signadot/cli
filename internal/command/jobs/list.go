@@ -33,7 +33,8 @@ func list(cfg *config.JobList, out io.Writer) error {
 		return err
 	}
 	// The v2 list endpoint returns a paginated {items,nextCursor,hasMore}
-	// envelope (the go-sdk defaults the opt-in to "pagination"). --limit alone
+	// envelope (the go-sdk transport sends signadot-api-opt-in: pagination on
+	// every request). --limit alone
 	// controls fetching: default 500 (the old server-side cap), requested as a
 	// single page (server max 500) so the common case is one request; --limit 0
 	// walks every page, which can be very slow on a large org. --all only
@@ -49,7 +50,7 @@ func list(cfg *config.JobList, out io.Writer) error {
 		pageSize = int64(limit)
 	}
 
-	var items []*models.Job
+	items := []*models.Job{}
 	var cursor *string
 	for {
 		params := jobs.NewListJobsParams().WithOrgName(cfg.Org).WithPageSize(&pageSize)
