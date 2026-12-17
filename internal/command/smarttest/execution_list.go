@@ -31,7 +31,16 @@ func xList(cfg *config.SmartTestExecList, wOut, wErr io.Writer, args []string) e
 	if err := cfg.InitAPIConfig(); err != nil {
 		return err
 	}
-	pageSize := int64(200)
+	// Bound the walk to --limit (default 200, the old cap): newest-first, a
+	// single 200-item page by default, and stop once the limit is reached.
+	// --limit 0 walks the org's whole execution history (can be very slow).
+	const maxPageSize = int64(200)
+	limit := cfg.Limit
+	unbounded := limit <= 0
+	pageSize := maxPageSize
+	if !unbounded && int64(limit) < pageSize {
+		pageSize = int64(limit)
+	}
 	orderDir := "desc"
 
 	params := test_executions.NewQueryTestExecutionsParams().
@@ -63,8 +72,8 @@ func xList(cfg *config.SmartTestExecList, wOut, wErr io.Writer, args []string) e
 		params.WithLabel(cfg.Labels.ToQueryFilter())
 	}
 	// The query endpoint returns a paginated {items,nextCursor,hasMore}
-	// envelope (the go-sdk defaults the opt-in to "pagination"). Walk every
-	// page so the list isn't capped at the first page.
+	// envelope (the go-sdk defaults the opt-in to "pagination"); page through
+	// up to the limit set above.
 	var txs []*models.TestExecution
 	var cursor *string
 	for {
@@ -79,6 +88,10 @@ func xList(cfg *config.SmartTestExecList, wOut, wErr io.Writer, args []string) e
 			return errors.New(result.Error())
 		}
 		txs = append(txs, result.Payload.Items...)
+		if !unbounded && len(txs) >= limit {
+			txs = txs[:limit]
+			break
+		}
 		if !result.Payload.HasMore || result.Payload.NextCursor == "" {
 			break
 		}

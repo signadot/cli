@@ -33,12 +33,23 @@ func list(cfg *config.JobList, out io.Writer) error {
 		return err
 	}
 	// The v2 list endpoint returns a paginated {items,nextCursor,hasMore}
-	// envelope (the go-sdk defaults the opt-in to "pagination"). Walk every
-	// page so the output is the full list, not just the first page.
+	// envelope (the go-sdk defaults the opt-in to "pagination"). Bound the walk
+	// to --limit (default 500, the old server-side cap): request up to the
+	// limit per page (server max 500) so the common case is a single request,
+	// and stop once the limit is reached. --all (or --limit 0) walks every
+	// page, which can be very slow on a large org.
+	const maxPageSize = int64(500)
+	limit := cfg.Limit
+	unbounded := cfg.ShowAll || limit <= 0
+	pageSize := maxPageSize
+	if !unbounded && int64(limit) < pageSize {
+		pageSize = int64(limit)
+	}
+
 	var items []*models.Job
 	var cursor *string
 	for {
-		params := jobs.NewListJobsParams().WithOrgName(cfg.Org)
+		params := jobs.NewListJobsParams().WithOrgName(cfg.Org).WithPageSize(&pageSize)
 		if cursor != nil {
 			params = params.WithCursor(cursor)
 		}
@@ -47,6 +58,10 @@ func list(cfg *config.JobList, out io.Writer) error {
 			return err
 		}
 		items = append(items, resp.Payload.Items...)
+		if !unbounded && len(items) >= limit {
+			items = items[:limit]
+			break
+		}
 		if !resp.Payload.HasMore || resp.Payload.NextCursor == "" {
 			break
 		}
