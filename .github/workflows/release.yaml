@@ -7,6 +7,9 @@ on:
 env:
   GO_VERSION: "1.27"
 
+# No access by default; each job grants only what it needs.
+permissions: {}
+
 jobs:
   release-cli:
     name: "Release CLI"
@@ -15,6 +18,8 @@ jobs:
       GH_ACCESS_TOKEN: ${{ secrets.SIGNADOT_GHA_GOBUILD_PAT }}
 
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
