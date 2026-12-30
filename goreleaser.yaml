@@ -31,6 +31,10 @@ checksum:
   name_template: checksums.txt
 snapshot:
   version_template: "{{ .Version }}-{{ .ShortCommit }}"
+release:
+  # Lets a failed release be re-run. Without this, the files that are already
+  # uploaded stop it before it updates homebrew-tap.
+  replace_existing_artifacts: true
 brews:
 - name: signadot-cli
   description: Command-line interface for Signadot
