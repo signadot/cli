@@ -42,6 +42,7 @@ brews:
   repository:
     owner: signadot
     name: homebrew-tap
+    token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
   install: |-
     bin.install "signadot"
 dockers:
