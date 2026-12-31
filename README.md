@@ -33,8 +33,20 @@ go build ./cmd/signadot
 ## Release
 
 To release the CLI, you can use the release Github action.
-Push a new tag that matches the format `v[0-9]+.[0-9]+.[0-9]`
-and it will push new release artifacts and update brew.
+Push a new tag that matches `v[0-9]+.[0-9]+.[0-9]+` (e.g. `v1.10.0`)
+or `v[0-9]+.[0-9]+.[0-9]+-xrc.[0-9]+` (e.g. `v1.10.0-xrc.1`)
+and it will push new release artifacts and update brew. Note that `-xrc` tags
+update brew and the `latest` Docker image too.
+
+If a release fails halfway, re-run the job: it replaces the files that were
+already uploaded. The rebuilt files have new checksums, so don't re-run it once
+that version is in the MCP Registry (see below): the checksums there would no
+longer match.
+
+`make build` builds everything locally without publishing. `make release`
+publishes from your machine, and needs `GITHUB_TOKEN` (write access to this
+repository's releases) and `HOMEBREW_TAP_TOKEN` (write access to
+`signadot/homebrew-tap`). Prefer the GitHub action.
 
 ### Post-release: publish to the MCP Registry
 

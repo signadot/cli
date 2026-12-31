@@ -11,7 +11,7 @@ generate-proto:
     	internal/locald/api/rootmanager/root_manager_api.proto
 
 build:
-	SIGNADOT_IMAGE_SUFFIX='' goreleaser release --rm-dist --snapshot
+	SIGNADOT_IMAGE_SUFFIX='' goreleaser release --clean --snapshot
 
 release:
-	SIGNADOT_IMAGE_SUFFIX='' goreleaser release --rm-dist
+	SIGNADOT_IMAGE_SUFFIX='' goreleaser release --clean
