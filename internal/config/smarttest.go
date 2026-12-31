@@ -145,6 +145,7 @@ type SmartTestExecList struct {
 	RepoCommitSHA  string
 	ExecutionPhase string
 	Labels         TestExecLabels
+	Limit          int
 }
 
 func (c *SmartTestExecList) AddFlags(cmd *cobra.Command) {
@@ -158,6 +159,7 @@ func (c *SmartTestExecList) AddFlags(cmd *cobra.Command) {
 
 	c.Labels = make(map[string]string)
 	cmd.Flags().Var(&c.Labels, "label", "filter test executions by label in the format key=value (can be specified multiple times)")
+	cmd.Flags().IntVar(&c.Limit, "limit", 200, "Maximum number of executions to return, newest first (0 for no limit)")
 }
 
 type SmartTestExecCancel struct {

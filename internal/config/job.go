@@ -43,8 +43,10 @@ type JobList struct {
 
 	// Flags
 	ShowAll bool
+	Limit   int
 }
 
 func (c *JobList) AddFlags(cmd *cobra.Command) {
-	cmd.Flags().BoolVarP(&c.ShowAll, "all", "", false, "List all jobs")
+	cmd.Flags().BoolVarP(&c.ShowAll, "all", "", false, "Include succeeded, failed and canceled jobs")
+	cmd.Flags().IntVar(&c.Limit, "limit", 500, "Fetch at most this many of the most recent jobs (0 for all); the table shows up to 20 of them")
 }
